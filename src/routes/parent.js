@@ -438,20 +438,43 @@ module.exports = (io, onlineUsers) => {
       for (const convDoc of convsSnap.docs) {
         const convData = convDoc.data() || {};
         const { members = [] } = convData;
+        const remainingMembers = members.filter((memberUid) => memberUid !== childUid);
         const msgsSnap = await convDoc.ref.collection('messages').get();
+
+        // Het rechtstreekse gesprek van de ouder die het kind verwijdert is
+        // gezamenlijke communicatie: verwijder daarom het gesprek en alle
+        // berichten volledig, in plaats van het alleen te verbergen.
+        if (!convData.isGroup && members.includes(req.uid)) {
+          await deleteDocumentsInBatches(msgsSnap.docs);
+          await convDoc.ref.delete();
+          continue;
+        }
+
         const childMessages = msgsSnap.docs.filter((messageDoc) => (
           messageBelongsToUser(messageDoc.data() || {}, childUid)
         ));
         const remainingMessages = msgsSnap.docs.filter((messageDoc) => !childMessages.includes(messageDoc));
         await deleteDocumentsInBatches(childMessages);
 
-        await convDoc.ref.update({
+        const conversationUpdate = {
           ...conversationSummaryUpdate(remainingMessages),
-          members: members.filter((memberUid) => memberUid !== childUid),
+          members: remainingMembers,
           [`memberNames.${childUid}`]: admin.firestore.FieldValue.delete(),
           deletedFor: admin.firestore.FieldValue.arrayUnion(childUid),
           [`clearedAt.${childUid}`]: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        };
+
+        // Een 1-op-1-gesprek heeft na het verwijderen van het kind geen
+        // gesprekspartner meer. Verberg het daarom ook voor de overblijvende
+        // ouder, terwijl groepsgesprekken voor de overige leden behouden blijven.
+        if (!convData.isGroup && remainingMembers.length < 2) {
+          conversationUpdate.deletedFor = admin.firestore.FieldValue.arrayUnion(childUid, ...remainingMembers);
+          remainingMembers.forEach((memberUid) => {
+            conversationUpdate[`clearedAt.${memberUid}`] = admin.firestore.FieldValue.serverTimestamp();
+          });
+        }
+
+        await convDoc.ref.update(conversationUpdate);
       }
 
       // 3. Eigen contacts-subcollectie
