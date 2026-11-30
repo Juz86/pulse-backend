@@ -23,6 +23,20 @@ function toMillis(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+async function deleteDocumentSnapshotsInBatches(docs = []) {
+  for (let index = 0; index < docs.length; index += 500) {
+    const batch = db.batch();
+    docs.slice(index, index + 500).forEach((docSnap) => batch.delete(docSnap.ref));
+    await batch.commit();
+  }
+}
+
+async function deleteConversationAndMessages(conversationRef) {
+  const messagesSnap = await conversationRef.collection('messages').get();
+  await deleteDocumentSnapshotsInBatches(messagesSnap.docs);
+  await conversationRef.delete();
+}
+
 function isMessageAuthoredBy(data = {}, uid) {
   return data.senderId === uid
     || data.senderUserId === uid
@@ -427,8 +441,31 @@ module.exports = (io, onlineUsers) => {
           .get();
       }
 
-      const convs = snap.docs
-        .filter(d => !(d.data().deletedFor || []).includes(uid))
+      const visibleConversationDocs = snap.docs
+        .filter((docSnap) => !(docSnap.data().deletedFor || []).includes(uid));
+      const orphanedDirectConversationIds = new Set();
+
+      await Promise.all(visibleConversationDocs.map(async (docSnap) => {
+        const conversation = docSnap.data() || {};
+        const uniqueMembers = [...new Set((conversation.members || []).filter(Boolean))];
+        if (conversation.isGroup || uniqueMembers.length !== 2 || !uniqueMembers.includes(uid)) return;
+
+        const otherUid = uniqueMembers.find((memberUid) => memberUid !== uid);
+        const otherUser = await db.collection('users').doc(otherUid).get();
+        if (!otherUser.exists) orphanedDirectConversationIds.add(docSnap.id);
+      }));
+
+      const orphanedConversationDocs = visibleConversationDocs
+        .filter((docSnap) => orphanedDirectConversationIds.has(docSnap.id));
+      await Promise.all(orphanedConversationDocs.map((docSnap) => (
+        deleteConversationAndMessages(docSnap.ref).catch((error) => {
+          console.error('Verwijderen verweesd gesprek mislukt:', error);
+          orphanedDirectConversationIds.delete(docSnap.id);
+        })
+      )));
+
+      const convs = visibleConversationDocs
+        .filter((docSnap) => !orphanedDirectConversationIds.has(docSnap.id))
         .map(d => ({ id: d.id, ...d.data() }))
         .sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt))
         .slice(0, 50);

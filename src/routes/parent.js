@@ -441,10 +441,17 @@ module.exports = (io, onlineUsers) => {
         const remainingMembers = members.filter((memberUid) => memberUid !== childUid);
         const msgsSnap = await convDoc.ref.collection('messages').get();
 
-        // Het rechtstreekse gesprek van de ouder die het kind verwijdert is
-        // gezamenlijke communicatie: verwijder daarom het gesprek en alle
-        // berichten volledig, in plaats van het alleen te verbergen.
-        if (!convData.isGroup && members.includes(req.uid)) {
+        const uniqueMembers = [...new Set(members.filter(Boolean))];
+        const isParentChildDirectConversation = !convData.isGroup
+          && uniqueMembers.length === 2
+          && uniqueMembers.includes(req.uid)
+          && uniqueMembers.includes(childUid);
+
+        // Alleen het rechtstreekse gesprek tussen deze ouder en dit kind is
+        // gezamenlijke communicatie die volledig moet verdwijnen. Een groep
+        // (ook wanneer die per ongeluk geen isGroup-vlag heeft) blijft voor
+        // de andere deelnemers bestaan.
+        if (isParentChildDirectConversation) {
           await deleteDocumentsInBatches(msgsSnap.docs);
           await convDoc.ref.delete();
           continue;
