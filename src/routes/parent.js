@@ -419,6 +419,11 @@ module.exports = (io, onlineUsers) => {
       if (!isParentOf(req.uid, childData)) return res.status(403).json({ error: 'Geen toegang.' });
       if (childData.role !== 'child') return res.status(403).json({ error: 'Alleen kindaccounts kunnen worden verwijderd via dit endpoint.' });
 
+      // Controleer de collection-groupquery voordat er gegevens worden
+      // verwijderd. Een ontbrekende Firestore-index mag nooit een account
+      // halverwege de verwijderroute achterlaten.
+      const reverseSnap = await db.collectionGroup('contacts').where('uid', '==', childUid).get();
+
       // 1. Firebase Auth EERST verwijderen — als dit mislukt stoppen we zonder Firestore aan te raken.
       // Retry-logica: max 3 pogingen met exponentiële backoff.
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -498,7 +503,6 @@ module.exports = (io, onlineUsers) => {
       }
 
       // 4. Verwijder childUid uit contacts-subcollecties van andere gebruikers (ghost contacts)
-      const reverseSnap = await db.collectionGroup('contacts').where('uid', '==', childUid).get();
       if (!reverseSnap.empty) {
         for (let i = 0; i < reverseSnap.docs.length; i += 500) {
           const batch = db.batch();
