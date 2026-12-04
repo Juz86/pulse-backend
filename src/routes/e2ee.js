@@ -1,7 +1,7 @@
 const { randomUUID } = require('crypto');
 const { admin, db } = require('../firebase');
 const { verifyAuth } = require('../middleware');
-const { onlineUsers } = require('../state');
+const { onlineUsers, inactiveUsers } = require('../state');
 const { sendMessagePush } = require('../push');
 const { isE2EEV2Enabled, registerE2EEV2Routes } = require('../e2ee/v2/routes');
 
@@ -393,7 +393,9 @@ module.exports = (io) => {
       });
 
       const offlineRecipients = (convData.members || []).filter((memberUid) => (
-        memberUid !== req.uid && !onlineUsers[memberUid]?.size
+        memberUid !== req.uid && (
+          !onlineUsers[memberUid]?.size || inactiveUsers?.has(memberUid)
+        )
       ));
       if (offlineRecipients.length > 0) {
         const safePreview = buildEncryptedPreview({ messageType, sharedContact });

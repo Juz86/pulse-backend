@@ -161,7 +161,7 @@ module.exports = function registerMessages(io, socket, uid) {
       // Push notificaties + bezorgstatus asynchroon — blokkeert de socket handler niet
       (async () => {
         try {
-          const { onlineUsers } = require('../state');
+          const { onlineUsers, inactiveUsers } = require('../state');
           const convDoc = await db.collection('conversations').doc(convId).get();
           const members = convDoc.data()?.members || [];
           const senderName = verifiedMessage.senderName || 'Iemand';
@@ -186,7 +186,9 @@ module.exports = function registerMessages(io, socket, uid) {
           }
 
           const offlineMembers = members.filter(memberUid =>
-            memberUid !== verifiedMessage.senderId && !onlineUsers[memberUid]?.size
+            memberUid !== verifiedMessage.senderId && (
+              !onlineUsers[memberUid]?.size || inactiveUsers?.has(memberUid)
+            )
           );
           // Verwerk in batches van 5 om Firestore/FCM overbelasting te voorkomen
           const BATCH_SIZE = 5;
