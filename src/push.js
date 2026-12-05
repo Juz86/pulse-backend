@@ -3,6 +3,7 @@ const { traceCall } = require('./calling/v2/diagnostics');
 const { listPushDevices } = require('./pushDevices');
 
 const APP_URL = process.env.APP_URL;
+const PULSE_ANDROID_PACKAGE = 'com.pulsemessenger.chat';
 
 async function sendPush(uid, notification, data = {}, options = {}) {
   try {
@@ -85,6 +86,57 @@ async function sendPush(uid, notification, data = {}, options = {}) {
     console.warn(`Push mislukt voor ${uid}:`, e.message);
     return pushResult('FAILED');
   }
+}
+
+async function sendReleaseUpdatePush({ latestVersionCode, versionName }) {
+  const devicesSnapshot = await db.collection('pushDevices')
+    .where('transport', '==', 'fcm_native')
+    .where('platform', '==', 'android')
+    .get();
+  const devices = devicesSnapshot.docs
+    .map((doc) => ({ ref: doc.ref, ...doc.data() }))
+    .filter((device) => typeof device.token === 'string' && device.token.trim());
+  const tokens = [...new Set(devices.map((device) => device.token.trim()))];
+  const data = {
+    type: 'pulse_app_update',
+    latestVersionCode: String(latestVersionCode),
+    versionName,
+    packageName: PULSE_ANDROID_PACKAGE,
+  };
+  let successCount = 0;
+  let failureCount = 0;
+  const staleTokens = new Set();
+
+  for (let offset = 0; offset < tokens.length; offset += 500) {
+    const batch = tokens.slice(offset, offset + 500);
+    const result = await admin.messaging().sendEachForMulticast({
+      tokens: batch,
+      data,
+      android: { priority: 'high' },
+    });
+    successCount += result.successCount;
+    failureCount += result.failureCount;
+    result.responses.forEach((response, index) => {
+      const code = response.error?.code;
+      if (!response.success && (
+        code === 'messaging/registration-token-not-registered'
+        || code === 'messaging/invalid-registration-token'
+      )) staleTokens.add(batch[index]);
+    });
+  }
+
+  if (staleTokens.size) {
+    await Promise.all(devices
+      .filter((device) => staleTokens.has(device.token))
+      .map((device) => device.ref.delete()));
+  }
+  console.log(`📣 Release-updatepush ${versionName} (${latestVersionCode}): ${successCount}/${tokens.length} bezorgd`);
+  return {
+    tokenCount: tokens.length,
+    successCount,
+    failureCount,
+    staleTokenCount: staleTokens.size,
+  };
 }
 
 function pushResult(status, counts = {}) {
@@ -346,6 +398,7 @@ async function sendCallTakenElsewherePush(session) {
 
 module.exports = {
   sendPush,
+  sendReleaseUpdatePush,
   sendMessagePush,
   sendFriendRequestPush,
   sendFriendRequestOutcomePush,
