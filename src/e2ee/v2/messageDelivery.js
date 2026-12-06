@@ -24,6 +24,7 @@ function messageRequestDigest(message) {
     clientMessageId: message.clientMessageId,
     senderDeviceId: message.senderDeviceId,
     messageType: message.messageType,
+    contentVersion: message.contentVersion || null,
     recipientEnvelopes: envelopes,
   })).digest('hex');
 }
@@ -162,6 +163,16 @@ function createMessageDeliveryService({ database, firebaseAdmin }) {
         expectedRecipients.push({ userId: recipientUserId, deviceId: snapshot.id });
       });
       assertExpectedEnvelopes(message.recipientEnvelopes, expectedRecipients);
+      if (message.contentVersion === 1) {
+        const devicesByAudience = new Map([
+          ...activeSenderV2Devices.map((snapshot) => [recipientKey(senderUserId, snapshot.id), snapshot.data()]),
+          ...activeRecipientV2Devices.map((snapshot) => [recipientKey(recipientUserId, snapshot.id), snapshot.data()]),
+        ]);
+        const incompatible = expectedRecipients.some(({ userId, deviceId }) => (
+          devicesByAudience.get(recipientKey(userId, deviceId))?.capabilities?.structuredMessageContentV1 !== true
+        ));
+        if (incompatible) throw new E2EEV2Error(409, 'v2_structured_content_not_supported');
+      }
 
       const acceptedAt = new Date().toISOString();
       const timestamp = serverTimestamp();
@@ -181,6 +192,7 @@ function createMessageDeliveryService({ database, firebaseAdmin }) {
         senderSignalDeviceId,
         senderIdentityVersion,
         messageType: message.messageType,
+        contentVersion: message.contentVersion || null,
         requestDigest,
         recipientAudiences,
         pendingRecipientAudiences: recipientAudiences,

@@ -60,6 +60,9 @@ const deviceRegistration = z.object({
   capabilities: z.object({
     messageEncryption: z.literal(true),
     hardwareBackedKeystore: z.boolean(),
+    // Optional so devices running an older safe E2EE build remain valid.
+    // Structured content is only sent once every target device advertises it.
+    structuredMessageContentV1: z.boolean().optional(),
   }).strict(),
   registrationId: positiveInteger,
   identityKey: keyMaterial,
@@ -104,6 +107,7 @@ const messageSend = z.object({
   clientMessageId: z.string().uuid(),
   senderDeviceId: id,
   messageType: z.literal('text'),
+  contentVersion: z.literal(1).optional(),
   recipientEnvelopes: z.array(recipientEnvelope).min(1).max(128),
 }).strict().superRefine((message, context) => {
   const seen = new Set();

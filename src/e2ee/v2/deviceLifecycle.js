@@ -97,6 +97,7 @@ function createDeviceLifecycleService({ database, firebaseAdmin }) {
         if (current.status === 'pending_approval') {
           transaction.update(ref, {
             status: 'active',
+            capabilities: registration.capabilities,
             approvalRequired: false,
             approvalRequestedAt: deleteField(),
             updatedAt: serverTimestamp(),
@@ -107,6 +108,13 @@ function createDeviceLifecycleService({ database, firebaseAdmin }) {
             identityVersion: Number(current.identityVersion || 1),
           };
         }
+        // Re-registration is also the safe capability-upgrade path. It never
+        // changes identity material or session state.
+        transaction.update(ref, {
+          capabilities: registration.capabilities,
+          deviceLabel: registration.deviceLabel || current.deviceLabel,
+          updatedAt: serverTimestamp(),
+        });
         return {
           status: 'ALREADY_REGISTERED',
           deviceId: registration.deviceId,
