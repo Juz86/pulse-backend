@@ -27,6 +27,7 @@ async function verifyAuth(req, res, next) {
   try {
     const decoded = await admin.auth().verifyIdToken(token);
     req.uid = decoded.uid;
+    req.auth = decoded;
     next();
   } catch {
     res.status(401).json({ error: 'Ongeldig token.' });

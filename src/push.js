@@ -396,6 +396,26 @@ async function sendCallTakenElsewherePush(session) {
   });
 }
 
+// Official announcements are public Pulse system messages, never private E2EE content.
+// A user can opt out with notificationPreferences.announcements = false.
+async function sendAnnouncementPush({ announcementId, title, body, type }) {
+  const users = await db.collection('users').get();
+  const recipients = users.docs
+    .filter((doc) => doc.data()?.notificationPreferences?.announcements !== false)
+    .map((doc) => doc.id);
+  const results = await Promise.all(recipients.map((uid) => sendPush(uid, { title: 'Pulse', body: title }, {
+    type: 'pulse_announcement',
+    announcementId,
+    announcementType: type,
+    open: 'pulse_system_chat',
+    body: body.slice(0, 500),
+  }, { androidPriority: 'high' })));
+  return {
+    recipientCount: recipients.length,
+    sentCount: results.filter(result => result?.status === 'SENT' || result?.status === 'PARTIAL').length,
+  };
+}
+
 module.exports = {
   sendPush,
   sendReleaseUpdatePush,
@@ -405,4 +425,5 @@ module.exports = {
   sendIncomingCallPush,
   sendTerminalCallPush,
   sendCallTakenElsewherePush,
+  sendAnnouncementPush,
 };

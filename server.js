@@ -25,6 +25,7 @@ const { runCleanup, scheduleDaily } = require('./src/cleanup');
 const authRouter    = require('./src/routes/auth');
 const nativeAuthRouter = require('./src/routes/auth.native');
 const miscRouter    = require('./src/routes/misc');
+const announcementsRouter = require('./src/routes/announcements');
 const usersRouter   = require('./src/routes/users');
 const parentRouter  = require('./src/routes/parent');
 const friendsRouter = require('./src/routes/friends');
@@ -229,6 +230,7 @@ app.get('/health', (_req, res) => {
 app.use(authRouter);
 app.use(nativeAuthRouter(io));
 app.use(miscRouter);
+app.use(announcementsRouter);
 app.use(usersRouter(io, onlineUsers));
 app.use(parentRouter(io, onlineUsers));
 app.use(friendsRouter(io, onlineUsers));
