@@ -60,6 +60,7 @@ const groupMessage = z.object({
   ...sender,
   clientMessageId: z.string().uuid(),
   messageType: z.literal('text'),
+  contentVersion: z.literal(1).optional(),
   ciphertext,
 }).strict();
 

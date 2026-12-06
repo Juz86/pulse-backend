@@ -29,6 +29,7 @@ function groupMessageDigest(value) {
     epoch: value.epoch,
     distributionId: value.distributionId,
     messageType: value.messageType,
+    contentVersion: value.contentVersion || null,
     ciphertext: value.ciphertext,
   })).digest('hex');
 }
@@ -114,6 +115,7 @@ function createGroupMessageDeliveryService({ database, firebaseAdmin }) {
         epoch: payload.epoch,
         distributionId: payload.distributionId,
         messageType: payload.messageType,
+        contentVersion: payload.contentVersion || null,
         ciphertext: payload.ciphertext,
         requestDigest,
         recipientAudiences: audiences,

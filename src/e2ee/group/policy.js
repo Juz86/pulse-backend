@@ -86,6 +86,15 @@ function assertExactGroupRecipients(envelopes, expectedRecipients) {
   }
 }
 
+function assertStructuredContentCompatibility({ payload, recipients, devicesByUser }) {
+  if (payload.contentVersion !== 1) return;
+  const unsupported = recipients.some(({ userId, deviceId }) => (
+    !(devicesByUser[userId] || []).find((device) => device.deviceId === deviceId)
+      ?.capabilities?.structuredMessageContentV1
+  ));
+  if (unsupported) throw new E2EEV2Error(409, 'group_e2ee_structured_content_not_supported');
+}
+
 function authorizeGroupDistribution({
   conversation,
   authenticatedUserId,
@@ -154,6 +163,7 @@ function authorizeGroupMessage({
   } catch {
     throw new E2EEV2Error(409, 'group_e2ee_distribution_required');
   }
+  assertStructuredContentCompatibility({ payload, recipients, devicesByUser });
   return { ...context, recipients };
 }
 
