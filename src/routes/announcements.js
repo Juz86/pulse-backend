@@ -21,6 +21,10 @@ router.get('/api/announcements', verifyAuth, async (_req, res) => {
   res.json({ announcements: snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) });
 });
 
+router.get('/api/admin/announcements/access', verifyAuth, (req, res) => {
+  res.json({ isPulseAdmin: adminEmails().has(String(req.auth?.email || '').toLowerCase()) });
+});
+
 router.post('/api/admin/announcements', verifyAuth, requirePulseAdmin, async (req, res) => {
   const value = req.body || {};
   if (!validAnnouncement(value)) return res.status(400).json({ error: 'invalid_announcement' });
