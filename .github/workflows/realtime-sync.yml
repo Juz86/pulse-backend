@@ -10,7 +10,9 @@ on:
       - 'src/socket/**'
       - 'src/routes/**'
       - 'src/state.js'
+      - 'firestore.indexes.json'
       - 'tests/socket*.test.js'
+      - 'tests/firestore.indexes.test.js'
       - '.github/workflows/realtime-sync.yml'
 
 jobs:
