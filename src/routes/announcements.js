@@ -2,6 +2,7 @@ const router = require('express').Router();
 const { admin, db } = require('../firebase');
 const { verifyAuth } = require('../middleware');
 const { sendAnnouncementPush } = require('../push');
+const { AnnouncementAiError, generateAnnouncementDraft } = require('../announcementAi');
 
 function adminEmails() {
   return new Set(String(process.env.PULSE_ADMIN_EMAILS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean));
@@ -23,6 +24,20 @@ router.get('/api/announcements', verifyAuth, async (_req, res) => {
 
 router.get('/api/admin/announcements/access', verifyAuth, (req, res) => {
   res.json({ isPulseAdmin: adminEmails().has(String(req.auth?.email || '').toLowerCase()) });
+});
+
+router.post('/api/admin/announcements/generate', verifyAuth, requirePulseAdmin, async (req, res) => {
+  try {
+    const draft = await generateAnnouncementDraft(req.body || {});
+    res.json({ ok: true, draft });
+  } catch (error) {
+    if (error instanceof AnnouncementAiError) {
+      const status = error.code === 'invalid_generation_request' ? 400 : error.code === 'ai_not_configured' ? 503 : 502;
+      return res.status(status).json({ error: error.code });
+    }
+    console.error('[Pulse announcement AI] Unexpected generation error', error);
+    res.status(502).json({ error: 'ai_generation_failed' });
+  }
 });
 
 router.post('/api/admin/announcements', verifyAuth, requirePulseAdmin, async (req, res) => {
