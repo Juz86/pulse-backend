@@ -20,6 +20,7 @@ const { globalLimiter, securityHeaders, makeRateLimiter, makeSecondLimiter } = r
 
 // ─── Cleanup module ───────────────────────────────────────────────────────────
 const { runCleanup, scheduleDaily } = require('./src/cleanup');
+const { startAnnouncementScheduler } = require('./src/announcementScheduler');
 
 // ─── Route modules ────────────────────────────────────────────────────────────
 const authRouter    = require('./src/routes/auth');
@@ -462,6 +463,7 @@ io.on('connection', (socket) => {
 // daarna dagelijks om 03:00 via de scheduler in cleanup.js
 runCleanup();
 scheduleDaily();
+startAnnouncementScheduler();
 
 // ─── Reset online-status bij serverstart ──────────────────────────────────────
 (async () => {

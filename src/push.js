@@ -403,16 +403,30 @@ async function sendAnnouncementPush({ announcementId, title, body, type }) {
   const recipients = users.docs
     .filter((doc) => doc.data()?.notificationPreferences?.announcements !== false)
     .map((doc) => doc.id);
-  const results = await Promise.all(recipients.map((uid) => sendPush(uid, { title: 'Pulse', body: title }, {
-    type: 'pulse_announcement',
-    announcementId,
-    announcementType: type,
-    open: 'pulse_system_chat',
-    body: body.slice(0, 500),
-  }, { androidPriority: 'high' })));
+  const results = await Promise.all(recipients.map(async (uid) => {
+    const data = {
+      type: 'pulse_announcement',
+      announcementId,
+      announcementType: type,
+      open: 'pulse_system_chat',
+      title: title.slice(0, 120),
+      body: body.slice(0, 500),
+    };
+    // Native Android receives a data-only message. PulseMessagingService can
+    // then render the notification even when the WebView is fully closed.
+    const nativeDevices = await listPushDevices(uid, { transport: 'fcm_native', platform: 'android' });
+    const nativeTokens = [...new Set(nativeDevices.map((device) => device.token).filter(Boolean))];
+    const [native, compatible] = await Promise.all([
+      sendPush(uid, null, data, { androidPriority: 'high', nativeAndroidOnly: true }),
+      sendPush(uid, { title: 'Pulse', body: title.slice(0, 120) }, data, {
+        androidPriority: 'high', excludeTokens: nativeTokens,
+      }),
+    ]);
+    return [native, compatible];
+  }));
   return {
     recipientCount: recipients.length,
-    sentCount: results.filter(result => result?.status === 'SENT' || result?.status === 'PARTIAL').length,
+    sentCount: results.filter((perRecipient) => perRecipient.some((result) => result?.status === 'SENT' || result?.status === 'PARTIAL')).length,
   };
 }
 
