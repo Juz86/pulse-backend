@@ -11,10 +11,29 @@ function requirePulseAdmin(req, res, next) {
   if (!adminEmails().has(String(req.auth?.email || '').toLowerCase())) return res.status(403).json({ error: 'pulse_admin_required' });
   next();
 }
-function validAnnouncement(value) {
+function normalizeAnnouncementImage(value, uid) {
+  const imageUrl = typeof value?.imageUrl === 'string' ? value.imageUrl.trim() : '';
+  const imagePath = typeof value?.imagePath === 'string' ? value.imagePath.trim() : '';
+  if (!imageUrl && !imagePath) return {};
+
+  // This bundled image is used only for the first, non-sensitive visual test.
+  if (imageUrl === '/announcements/online-veiligheid-ouders-test.png' && !imagePath) return { imageUrl };
+
+  const userPrefix = `announcements/${uid}/`;
+  if (!imageUrl || !imagePath.startsWith(userPrefix) || imageUrl.length > 2048 || imagePath.length > 512) return null;
+  try {
+    if (new URL(imageUrl).protocol !== 'https:') return null;
+  } catch {
+    return null;
+  }
+  return { imageUrl, imagePath };
+}
+
+function validAnnouncement(value, uid) {
   return value && ['tip', 'storing', 'veiligheid', 'update'].includes(value.type)
     && typeof value.title === 'string' && value.title.trim().length > 0 && value.title.trim().length <= 120
-    && typeof value.body === 'string' && value.body.trim().length > 0 && value.body.trim().length <= 2000;
+    && typeof value.body === 'string' && value.body.trim().length > 0 && value.body.trim().length <= 2000
+    && normalizeAnnouncementImage(value, uid) !== null;
 }
 
 function announcementResponse(doc) {
@@ -92,12 +111,13 @@ router.post('/api/admin/announcements/generate', verifyAuth, requirePulseAdmin, 
 
 router.post('/api/admin/announcements', verifyAuth, requirePulseAdmin, async (req, res) => {
   const value = req.body || {};
-  if (!validAnnouncement(value)) return res.status(400).json({ error: 'invalid_announcement' });
+  if (!validAnnouncement(value, req.uid)) return res.status(400).json({ error: 'invalid_announcement' });
+  const image = normalizeAnnouncementImage(value, req.uid);
   const now = admin.firestore.FieldValue.serverTimestamp();
   const doc = db.collection('announcements').doc();
   const announcement = {
     type: value.type, title: value.title.trim(), body: value.body.trim(), audience: 'all',
-    status: 'draft', createdBy: req.uid, createdAt: now, updatedAt: now,
+    status: 'draft', createdBy: req.uid, createdAt: now, updatedAt: now, ...image,
   };
   const batch = db.batch();
   batch.set(doc, announcement);
@@ -108,13 +128,17 @@ router.post('/api/admin/announcements', verifyAuth, requirePulseAdmin, async (re
 
 router.put('/api/admin/announcements/:id', verifyAuth, requirePulseAdmin, async (req, res) => {
   const value = req.body || {};
-  if (!validAnnouncement(value)) return res.status(400).json({ error: 'invalid_announcement' });
+  if (!validAnnouncement(value, req.uid)) return res.status(400).json({ error: 'invalid_announcement' });
+  const image = normalizeAnnouncementImage(value, req.uid);
   const ref = db.collection('announcements').doc(req.params.id);
   const snapshot = await ref.get();
   if (!snapshot.exists || snapshot.data()?.status !== 'draft') return res.status(404).json({ error: 'announcement_not_editable' });
-  const announcement = { type: value.type, title: value.title.trim(), body: value.body.trim() };
+  const announcement = { type: value.type, title: value.title.trim(), body: value.body.trim(), ...image };
+  const imageUpdate = image.imageUrl
+    ? image
+    : { imageUrl: admin.firestore.FieldValue.delete(), imagePath: admin.firestore.FieldValue.delete() };
   const batch = db.batch();
-  batch.update(ref, { ...announcement, updatedAt: admin.firestore.FieldValue.serverTimestamp(), updatedBy: req.uid });
+  batch.update(ref, { ...announcement, ...imageUpdate, updatedAt: admin.firestore.FieldValue.serverTimestamp(), updatedBy: req.uid });
   batch.set(db.collection('announcementAudit').doc(), auditPayload({ action: 'draft_updated', announcementId: ref.id, announcement, uid: req.uid }));
   await batch.commit();
   res.json({ ok: true, id: ref.id, status: 'draft' });
@@ -168,6 +192,8 @@ router.post('/api/admin/announcements/:id/create-correction', verifyAuth, requir
     type: source.type,
     title: source.title,
     body: source.body,
+    ...(source.imageUrl ? { imageUrl: source.imageUrl } : {}),
+    ...(source.imagePath ? { imagePath: source.imagePath } : {}),
     audience: 'all',
     status: 'draft',
     correctionOf: sourceRef.id,
@@ -248,3 +274,4 @@ router.post('/api/admin/announcements/:id/publish', verifyAuth, requirePulseAdmi
 module.exports = router;
 module.exports.announcementSortTime = announcementSortTime;
 module.exports.sortAnnouncementResponses = sortAnnouncementResponses;
+module.exports.normalizeAnnouncementImage = normalizeAnnouncementImage;
