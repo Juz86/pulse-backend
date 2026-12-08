@@ -2,7 +2,7 @@ const router = require('express').Router();
 const { admin, db } = require('../firebase');
 const { verifyAuth } = require('../middleware');
 const { sendAnnouncementPush } = require('../push');
-const { AnnouncementAiError, generateAnnouncementDraft } = require('../announcementAi');
+const { AnnouncementAiError, generateAnnouncementDraft, generateAnnouncementImage } = require('../announcementAi');
 
 function adminEmails() {
   return new Set(String(process.env.PULSE_ADMIN_EMAILS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean));
@@ -15,9 +15,6 @@ function normalizeAnnouncementImage(value, uid) {
   const imageUrl = typeof value?.imageUrl === 'string' ? value.imageUrl.trim() : '';
   const imagePath = typeof value?.imagePath === 'string' ? value.imagePath.trim() : '';
   if (!imageUrl && !imagePath) return {};
-
-  // This bundled image is used only for the first, non-sensitive visual test.
-  if (imageUrl === '/announcements/online-veiligheid-ouders-test.png' && !imagePath) return { imageUrl };
 
   const userPrefix = `announcements/${uid}/`;
   if (!imageUrl || !imagePath.startsWith(userPrefix) || imageUrl.length > 2048 || imagePath.length > 512) return null;
@@ -106,6 +103,20 @@ router.post('/api/admin/announcements/generate', verifyAuth, requirePulseAdmin, 
     }
     console.error('[Pulse announcement AI] Unexpected generation error', error);
     res.status(502).json({ error: 'ai_generation_failed' });
+  }
+});
+
+router.post('/api/admin/announcements/generate-image', verifyAuth, requirePulseAdmin, async (req, res) => {
+  try {
+    const image = await generateAnnouncementImage({ ...req.body, uid: req.uid });
+    res.json({ ok: true, image });
+  } catch (error) {
+    if (error instanceof AnnouncementAiError) {
+      const status = error.code === 'invalid_generation_request' ? 400 : error.code === 'ai_not_configured' ? 503 : 502;
+      return res.status(status).json({ error: error.code });
+    }
+    console.error('[Pulse announcement image AI] Unexpected generation error', error);
+    res.status(502).json({ error: 'ai_image_generation_failed' });
   }
 });
 

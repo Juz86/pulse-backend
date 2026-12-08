@@ -1,4 +1,6 @@
 const ANNOUNCEMENT_TYPES = new Set(['tip', 'storing', 'veiligheid', 'update']);
+const { storage } = require('./firebase');
+const crypto = require('crypto');
 
 class AnnouncementAiError extends Error {
   constructor(code, message) {
@@ -85,4 +87,74 @@ async function generateAnnouncementDraft({ type, prompt, fetchImpl = global.fetc
   }
 }
 
-module.exports = { AnnouncementAiError, generateAnnouncementDraft, validRequest };
+function buildAnnouncementImagePrompt({ type, prompt, title, body }) {
+  return [
+    'Create a polished, warm editorial illustration for an official Pulse Messenger announcement.',
+    `Announcement type: ${type}.`,
+    `Administrator intent: ${prompt.trim()}`,
+    `Announcement title: ${title.trim()}`,
+    `Announcement summary: ${body.trim().slice(0, 700)}`,
+    'Use a friendly modern illustration style with Pulse purple, lavender, and subtle mint accents.',
+    'No text, no words, no letters, no logos, no watermark, no realistic personal data, and no branded messaging-app elements.',
+    'Use a landscape composition that remains clear when cropped on a phone.',
+  ].join('\n');
+}
+
+async function generateAnnouncementImage({ type, prompt, title, body, uid, fetchImpl = global.fetch, storageService = storage }) {
+  if (!validRequest({ type, prompt }) || typeof title !== 'string' || !title.trim() || typeof body !== 'string' || !body.trim() || !uid) {
+    throw new AnnouncementAiError('invalid_generation_request');
+  }
+  const apiKey = String(process.env.OPENAI_API_KEY || '').trim();
+  if (!apiKey) throw new AnnouncementAiError('ai_not_configured');
+  if (typeof fetchImpl !== 'function' || !storageService?.bucket) throw new AnnouncementAiError('ai_unavailable');
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  try {
+    const response = await fetchImpl('https://api.openai.com/v1/images/generations', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: process.env.PULSE_OPENAI_IMAGE_MODEL || 'gpt-image-2.5-sunburst',
+        prompt: buildAnnouncementImagePrompt({ type, prompt, title, body }),
+        size: process.env.PULSE_OPENAI_IMAGE_SIZE || '1536x1024',
+        quality: process.env.PULSE_OPENAI_IMAGE_QUALITY || 'low',
+        safety_identifier: String(uid).slice(0, 128),
+      }),
+    });
+    const payload = await response.json().catch(() => null);
+    const encodedImage = payload?.data?.[0]?.b64_json;
+    if (!response.ok || typeof encodedImage !== 'string' || !encodedImage) {
+      console.warn(`[Pulse announcement image AI] OpenAI request failed (${response.status}) request=${response.headers.get('x-request-id') || 'unknown'}`);
+      throw new AnnouncementAiError('ai_image_generation_failed');
+    }
+
+    const imageBuffer = Buffer.from(encodedImage, 'base64');
+    if (!imageBuffer.length || imageBuffer.length > 5 * 1024 * 1024) throw new AnnouncementAiError('ai_image_generation_failed');
+    const imagePath = `announcements/${uid}/ai-${crypto.randomUUID()}.png`;
+    const downloadToken = crypto.randomUUID();
+    const bucket = storageService.bucket();
+    const file = bucket.file(imagePath);
+    await file.save(imageBuffer, {
+      resumable: false,
+      metadata: {
+        contentType: 'image/png',
+        cacheControl: 'public,max-age=31536000,immutable',
+        metadata: { firebaseStorageDownloadTokens: downloadToken },
+      },
+    });
+    return {
+      imagePath,
+      imageUrl: `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(imagePath)}?alt=media&token=${downloadToken}`,
+    };
+  } catch (error) {
+    if (error instanceof AnnouncementAiError) throw error;
+    console.warn(`[Pulse announcement image AI] Request unavailable: ${error?.name || 'unknown'}`);
+    throw new AnnouncementAiError('ai_image_generation_failed');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+module.exports = { AnnouncementAiError, generateAnnouncementDraft, generateAnnouncementImage, buildAnnouncementImagePrompt, validRequest };
