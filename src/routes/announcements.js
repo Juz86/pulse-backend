@@ -155,6 +155,25 @@ router.put('/api/admin/announcements/:id', verifyAuth, requirePulseAdmin, async 
   res.json({ ok: true, id: ref.id, status: 'draft' });
 });
 
+// Drafts have never reached users, so an administrator may permanently remove
+// one after an explicit UI confirmation. Published announcements use retract
+// instead to preserve the public and audit history.
+router.delete('/api/admin/announcements/:id', verifyAuth, requirePulseAdmin, async (req, res) => {
+  const ref = db.collection('announcements').doc(req.params.id);
+  const snapshot = await ref.get();
+  if (!snapshot.exists || snapshot.data()?.status !== 'draft') {
+    return res.status(404).json({ error: 'announcement_not_deletable' });
+  }
+  const announcement = snapshot.data();
+  const batch = db.batch();
+  batch.delete(ref);
+  batch.set(db.collection('announcementAudit').doc(), auditPayload({
+    action: 'draft_deleted', announcementId: ref.id, announcement, uid: req.uid,
+  }));
+  await batch.commit();
+  res.json({ ok: true, id: ref.id, deleted: true });
+});
+
 router.post('/api/admin/announcements/:id/schedule', verifyAuth, requirePulseAdmin, async (req, res) => {
   const scheduleAt = scheduledDate(req.body || {});
   if (!scheduleAt) return res.status(400).json({ error: 'invalid_schedule_time' });
