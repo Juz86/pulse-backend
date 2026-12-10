@@ -48,4 +48,12 @@ describe('announcement management sorting', () => {
     expect(prompt).toContain('Veilig online samen');
     expect(prompt).toContain('No text, no words, no letters');
   });
+
+  test('filters targeted announcements by the server-side account role', () => {
+    expect(announcementsRouter.canReceiveAnnouncement({ audience: 'all' }, 'child')).toBe(true);
+    expect(announcementsRouter.canReceiveAnnouncement({ audience: 'parent' }, 'parent')).toBe(true);
+    expect(announcementsRouter.canReceiveAnnouncement({ audience: 'parent' }, 'child')).toBe(false);
+    expect(announcementsRouter.canReceiveAnnouncement({ audience: 'child' }, 'parent')).toBe(false);
+    expect(announcementsRouter.canReceiveAnnouncement({}, 'child')).toBe(true);
+  });
 });

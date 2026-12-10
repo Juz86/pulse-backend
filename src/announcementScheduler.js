@@ -50,6 +50,7 @@ async function publishScheduledAnnouncements() {
         title: announcement.title,
         body: announcement.body,
         type: announcement.type,
+        audience: announcement.audience || 'all',
       });
       const batch = db.batch();
       batch.update(doc.ref, {

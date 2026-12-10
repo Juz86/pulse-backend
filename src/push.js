@@ -398,10 +398,14 @@ async function sendCallTakenElsewherePush(session) {
 
 // Official announcements are public Pulse system messages, never private E2EE content.
 // A user can opt out with notificationPreferences.announcements = false.
-async function sendAnnouncementPush({ announcementId, title, body, type }) {
+async function sendAnnouncementPush({ announcementId, title, body, type, audience = 'all' }) {
   const users = await db.collection('users').get();
   const recipients = users.docs
-    .filter((doc) => doc.data()?.notificationPreferences?.announcements !== false)
+    .filter((doc) => {
+      const user = doc.data() || {};
+      const matchesAudience = audience === 'all' || user.role === audience;
+      return matchesAudience && user.notificationPreferences?.announcements !== false;
+    })
     .map((doc) => doc.id);
   const results = await Promise.all(recipients.map(async (uid) => {
     const data = {

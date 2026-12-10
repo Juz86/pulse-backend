@@ -26,11 +26,21 @@ function normalizeAnnouncementImage(value, uid) {
   return { imageUrl, imagePath };
 }
 
+function normalizeAudience(value) {
+  return ['all', 'parent', 'child'].includes(value) ? value : null;
+}
+
+function canReceiveAnnouncement(announcement, role) {
+  const audience = announcement?.audience || 'all';
+  return audience === 'all' || audience === role;
+}
+
 function validAnnouncement(value, uid) {
   return value && ['tip', 'storing', 'veiligheid', 'update'].includes(value.type)
     && typeof value.title === 'string' && value.title.trim().length > 0 && value.title.trim().length <= 120
     && typeof value.body === 'string' && value.body.trim().length > 0 && value.body.trim().length <= 2000
-    && normalizeAnnouncementImage(value, uid) !== null;
+    && normalizeAnnouncementImage(value, uid) !== null
+    && normalizeAudience(value.audience || 'all') !== null;
 }
 
 function announcementResponse(doc) {
@@ -60,6 +70,7 @@ function auditPayload({ action, announcementId, announcement, uid }) {
     action,
     announcementId,
     type: announcement.type,
+    audience: announcement.audience || 'all',
     title: announcement.title,
     actorUid: uid,
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -73,9 +84,11 @@ function scheduledDate(value) {
   return date;
 }
 
-router.get('/api/announcements', verifyAuth, async (_req, res) => {
+router.get('/api/announcements', verifyAuth, async (req, res) => {
   const snapshot = await db.collection('announcements').where('status', '==', 'published').orderBy('publishedAt', 'desc').limit(100).get();
-  res.json({ announcements: snapshot.docs.map(announcementResponse) });
+  const profile = await db.collection('users').doc(req.uid).get();
+  const role = profile.data()?.role;
+  res.json({ announcements: snapshot.docs.map(announcementResponse).filter((announcement) => canReceiveAnnouncement(announcement, role)) });
 });
 
 router.get('/api/admin/announcements/access', verifyAuth, (req, res) => {
@@ -127,7 +140,7 @@ router.post('/api/admin/announcements', verifyAuth, requirePulseAdmin, async (re
   const now = admin.firestore.FieldValue.serverTimestamp();
   const doc = db.collection('announcements').doc();
   const announcement = {
-    type: value.type, title: value.title.trim(), body: value.body.trim(), audience: 'all',
+    type: value.type, title: value.title.trim(), body: value.body.trim(), audience: normalizeAudience(value.audience || 'all'),
     status: 'draft', createdBy: req.uid, createdAt: now, updatedAt: now, ...image,
   };
   const batch = db.batch();
@@ -144,7 +157,7 @@ router.put('/api/admin/announcements/:id', verifyAuth, requirePulseAdmin, async 
   const ref = db.collection('announcements').doc(req.params.id);
   const snapshot = await ref.get();
   if (!snapshot.exists || snapshot.data()?.status !== 'draft') return res.status(404).json({ error: 'announcement_not_editable' });
-  const announcement = { type: value.type, title: value.title.trim(), body: value.body.trim(), ...image };
+  const announcement = { type: value.type, title: value.title.trim(), body: value.body.trim(), audience: normalizeAudience(value.audience || 'all'), ...image };
   const imageUpdate = image.imageUrl
     ? image
     : { imageUrl: admin.firestore.FieldValue.delete(), imagePath: admin.firestore.FieldValue.delete() };
@@ -224,7 +237,7 @@ router.post('/api/admin/announcements/:id/create-correction', verifyAuth, requir
     body: source.body,
     ...(source.imageUrl ? { imageUrl: source.imageUrl } : {}),
     ...(source.imagePath ? { imagePath: source.imagePath } : {}),
-    audience: 'all',
+    audience: source.audience || 'all',
     status: 'draft',
     correctionOf: sourceRef.id,
     createdBy: req.uid,
@@ -297,7 +310,7 @@ router.post('/api/admin/announcements/:id/publish', verifyAuth, requirePulseAdmi
   batch.update(ref, { status: 'published', updatedAt: admin.firestore.FieldValue.serverTimestamp(), publishedAt: admin.firestore.FieldValue.serverTimestamp(), publishedBy: req.uid });
   batch.set(db.collection('announcementAudit').doc(), auditPayload({ action: 'published', announcementId: ref.id, announcement, uid: req.uid }));
   await batch.commit();
-  const result = await sendAnnouncementPush({ announcementId: snapshot.id, title: announcement.title, body: announcement.body, type: announcement.type });
+  const result = await sendAnnouncementPush({ announcementId: snapshot.id, title: announcement.title, body: announcement.body, type: announcement.type, audience: announcement.audience || 'all' });
   res.json({ ok: true, ...result });
 });
 
@@ -305,3 +318,5 @@ module.exports = router;
 module.exports.announcementSortTime = announcementSortTime;
 module.exports.sortAnnouncementResponses = sortAnnouncementResponses;
 module.exports.normalizeAnnouncementImage = normalizeAnnouncementImage;
+module.exports.normalizeAudience = normalizeAudience;
+module.exports.canReceiveAnnouncement = canReceiveAnnouncement;
