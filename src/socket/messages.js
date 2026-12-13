@@ -131,7 +131,13 @@ module.exports = function registerMessages(io, socket, uid) {
         return;
       }
 
-      // Sla bericht op en update gesprek tegelijk (parallel)
+      // Sla bericht op en update gesprek tegelijk (parallel). De teller bevat
+      // uitsluitend leesmetadata per ontvanger; berichtinhoud blijft, ook bij
+      // E2EE, buiten deze samenvatting.
+      const unreadCounts = { ...(convMemberDoc.data()?.unreadCounts || {}) };
+      receiverUids.forEach((memberUid) => {
+        unreadCounts[memberUid] = Math.max(0, Number(unreadCounts[memberUid] || 0)) + 1;
+      });
       const [msgRef] = await Promise.all([
         db.collection('conversations').doc(convId).collection('messages').add({
           ...verifiedMessage,
@@ -146,6 +152,7 @@ module.exports = function registerMessages(io, socket, uid) {
           lastReactionEmoji: admin.firestore.FieldValue.delete(),
           lastReactionReactorId: admin.firestore.FieldValue.delete(),
           lastReactionAt: admin.firestore.FieldValue.delete(),
+          unreadCounts,
           deletedFor: [],  // Herstel gesprek voor iedereen die het had verwijderd
         }),
       ]);
@@ -363,6 +370,12 @@ module.exports = function registerMessages(io, socket, uid) {
       // Haal gesprekleden op om verzenders te notificeren
       const convDoc = await db.collection('conversations').doc(convId).get();
       const members = convDoc.exists ? (convDoc.data().members || []) : [];
+      if (!convDoc.exists || !members.includes(uid)) return;
+      const unreadCounts = { ...(convDoc.data().unreadCounts || {}) };
+      if (Number(unreadCounts[uid] || 0) > 0) {
+        unreadCounts[uid] = 0;
+        await db.collection('conversations').doc(convId).update({ unreadCounts });
+      }
       const senderUids = members.filter(m => m !== uid);
 
       // Batch-update alle ongelezen berichten van anderen naar 'gelezen'

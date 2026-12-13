@@ -180,6 +180,8 @@ function createMessageDeliveryService({ database, firebaseAdmin }) {
         recipientUserId: userId,
         recipientDeviceId: deviceId,
       }));
+      const unreadCounts = { ...(conversation.unreadCounts || {}) };
+      unreadCounts[recipientUserId] = Math.max(0, Number(unreadCounts[recipientUserId] || 0)) + 1;
       transaction.set(messageRef, {
         protocol: PROTOCOL,
         protocolVersion: PROTOCOL_VERSION,
@@ -234,6 +236,7 @@ function createMessageDeliveryService({ database, firebaseAdmin }) {
         lastReactionEmoji: deleteField(),
         lastReactionReactorId: deleteField(),
         lastReactionAt: deleteField(),
+        unreadCounts,
         deletedFor: [],
       });
 

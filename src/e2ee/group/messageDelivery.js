@@ -100,6 +100,10 @@ function createGroupMessageDeliveryService({ database, firebaseAdmin }) {
         recipientUserId: userId,
         recipientDeviceId: deviceId,
       }));
+      const unreadCounts = { ...(conversation.unreadCounts || {}) };
+      members.filter((memberUid) => memberUid !== senderUserId).forEach((memberUid) => {
+        unreadCounts[memberUid] = Math.max(0, Number(unreadCounts[memberUid] || 0)) + 1;
+      });
       const timestamp = serverTimestamp();
       transaction.set(messageRef, {
         protocol: GROUP_PROTOCOL,
@@ -129,6 +133,7 @@ function createGroupMessageDeliveryService({ database, firebaseAdmin }) {
         lastMessageAt: timestamp,
         lastMessageType: payload.messageType,
         updatedAt: timestamp,
+        unreadCounts,
         deletedFor: [],
       });
       return {

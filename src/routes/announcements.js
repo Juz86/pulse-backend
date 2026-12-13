@@ -88,7 +88,41 @@ router.get('/api/announcements', verifyAuth, async (req, res) => {
   const snapshot = await db.collection('announcements').where('status', '==', 'published').orderBy('publishedAt', 'desc').limit(100).get();
   const profile = await db.collection('users').doc(req.uid).get();
   const role = profile.data()?.role;
-  res.json({ announcements: snapshot.docs.map(announcementResponse).filter((announcement) => canReceiveAnnouncement(announcement, role)) });
+  const visibleDocs = snapshot.docs.filter((doc) => canReceiveAnnouncement(doc.data(), role));
+  const announcements = await Promise.all(visibleDocs.map(async (doc) => {
+    const likedByCurrentUser = (await doc.ref.collection('likes').doc(req.uid).get()).exists;
+    return { ...announcementResponse(doc), likedByCurrentUser };
+  }));
+  res.json({ announcements });
+});
+
+// A like is private engagement metadata: one document per account and
+// announcement. It never exposes E2EE content or a list of other users.
+router.post('/api/announcements/:id/like', verifyAuth, async (req, res) => {
+  const announcementRef = db.collection('announcements').doc(req.params.id);
+  const reactionRef = announcementRef.collection('likes').doc(req.uid);
+  const result = await db.runTransaction(async (transaction) => {
+    const [announcementSnapshot, reactionSnapshot] = await Promise.all([
+      transaction.get(announcementRef),
+      transaction.get(reactionRef),
+    ]);
+    if (!announcementSnapshot.exists || announcementSnapshot.data()?.status !== 'published') {
+      const error = new Error('announcement_not_likeable');
+      error.code = 'announcement_not_likeable';
+      throw error;
+    }
+    const alreadyLiked = reactionSnapshot.exists;
+    if (alreadyLiked) transaction.delete(reactionRef);
+    else transaction.set(reactionRef, { createdAt: admin.firestore.FieldValue.serverTimestamp() });
+    const currentCount = Math.max(0, Number(announcementSnapshot.data()?.likeCount || 0));
+    const likeCount = Math.max(0, currentCount + (alreadyLiked ? -1 : 1));
+    transaction.update(announcementRef, {
+      likeCount,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { liked: !alreadyLiked, likeCount };
+  });
+  res.json({ ok: true, ...result });
 });
 
 router.get('/api/admin/announcements/access', verifyAuth, (req, res) => {
