@@ -257,33 +257,38 @@ router.post('/api/admin/announcements/:id/cancel-schedule', verifyAuth, requireP
   res.json({ ok: true, id: ref.id, status: 'draft' });
 });
 
-router.post('/api/admin/announcements/:id/create-correction', verifyAuth, requirePulseAdmin, async (req, res) => {
-  const sourceRef = db.collection('announcements').doc(req.params.id);
-  const sourceSnapshot = await sourceRef.get();
-  if (!sourceSnapshot.exists || !['published', 'retracted'].includes(sourceSnapshot.data()?.status)) {
-    return res.status(404).json({ error: 'announcement_not_correctable' });
-  }
-  const source = sourceSnapshot.data();
-  const correctionRef = db.collection('announcements').doc();
-  const correction = {
-    type: source.type,
-    title: source.title,
-    body: source.body,
-    ...(source.imageUrl ? { imageUrl: source.imageUrl } : {}),
-    ...(source.imagePath ? { imagePath: source.imagePath } : {}),
-    audience: source.audience || 'all',
-    status: 'draft',
-    correctionOf: sourceRef.id,
-    createdBy: req.uid,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+// Een correctie wijzigt altijd het bestaande gepubliceerde bericht. Zo blijft
+// er precies één openbare aankondiging zichtbaar, met de eerste
+// publicatiedatum en een afzonderlijke gewijzigd-op-tijd.
+router.post('/api/admin/announcements/:id/correct', verifyAuth, requirePulseAdmin, async (req, res) => {
+  const value = req.body || {};
+  if (!validAnnouncement(value, req.uid)) return res.status(400).json({ error: 'invalid_announcement' });
+  const image = normalizeAnnouncementImage(value, req.uid);
+  const ref = db.collection('announcements').doc(req.params.id);
+  const snapshot = await ref.get();
+  if (!snapshot.exists || snapshot.data()?.status !== 'published') return res.status(404).json({ error: 'announcement_not_correctable' });
+  const correctedAnnouncement = {
+    type: value.type,
+    title: value.title.trim(),
+    body: value.body.trim(),
+    audience: normalizeAudience(value.audience || 'all'),
+    ...image,
   };
+  const imageUpdate = image.imageUrl
+    ? image
+    : { imageUrl: admin.firestore.FieldValue.delete(), imagePath: admin.firestore.FieldValue.delete() };
   const batch = db.batch();
-  batch.set(correctionRef, correction);
-  batch.set(db.collection('announcementAudit').doc(), auditPayload({ action: 'correction_created', announcementId: sourceRef.id, announcement: source, uid: req.uid }));
-  batch.set(db.collection('announcementAudit').doc(), auditPayload({ action: 'draft_created', announcementId: correctionRef.id, announcement: correction, uid: req.uid }));
+  batch.update(ref, {
+    ...correctedAnnouncement,
+    ...imageUpdate,
+    correctedAt: admin.firestore.FieldValue.serverTimestamp(),
+    correctedBy: req.uid,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  batch.set(db.collection('announcementAudit').doc(), auditPayload({ action: 'corrected', announcementId: ref.id, announcement: correctedAnnouncement, uid: req.uid }));
   await batch.commit();
-  res.status(201).json({ ok: true, id: correctionRef.id, status: 'draft', correctionOf: sourceRef.id });
+  const result = await sendAnnouncementPush({ announcementId: ref.id, title: correctedAnnouncement.title, body: correctedAnnouncement.body, type: correctedAnnouncement.type, audience: correctedAnnouncement.audience });
+  res.json({ ok: true, id: ref.id, ...result });
 });
 
 router.post('/api/admin/announcements/:id/retract', verifyAuth, requirePulseAdmin, async (req, res) => {
@@ -341,7 +346,12 @@ router.post('/api/admin/announcements/:id/publish', verifyAuth, requirePulseAdmi
   if (!snapshot.exists || snapshot.data()?.status !== 'draft') return res.status(404).json({ error: 'announcement_not_publishable' });
   const announcement = snapshot.data();
   const batch = db.batch();
-  batch.update(ref, { status: 'published', updatedAt: admin.firestore.FieldValue.serverTimestamp(), publishedAt: admin.firestore.FieldValue.serverTimestamp(), publishedBy: req.uid });
+  batch.update(ref, {
+    status: 'published',
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    publishedAt: admin.firestore.FieldValue.serverTimestamp(),
+    publishedBy: req.uid,
+  });
   batch.set(db.collection('announcementAudit').doc(), auditPayload({ action: 'published', announcementId: ref.id, announcement, uid: req.uid }));
   await batch.commit();
   const result = await sendAnnouncementPush({ announcementId: snapshot.id, title: announcement.title, body: announcement.body, type: announcement.type, audience: announcement.audience || 'all' });
