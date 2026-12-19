@@ -375,6 +375,7 @@ module.exports = (io) => {
         lastReactionEmoji: admin.firestore.FieldValue.delete(),
         lastReactionReactorId: admin.firestore.FieldValue.delete(),
         lastReactionAt: admin.firestore.FieldValue.delete(),
+        lastCallEvent: admin.firestore.FieldValue.delete(),
         lastMessageType: messageType,
         deletedFor: [],
       });

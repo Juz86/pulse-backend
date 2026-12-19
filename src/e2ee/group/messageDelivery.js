@@ -36,6 +36,7 @@ function groupMessageDigest(value) {
 
 function createGroupMessageDeliveryService({ database, firebaseAdmin }) {
   const serverTimestamp = () => firebaseAdmin.firestore.FieldValue.serverTimestamp();
+  const deleteField = () => firebaseAdmin.firestore.FieldValue.delete();
 
   async function sendMessage(senderUserId, payload) {
     const conversationRef = database.collection('conversations').doc(payload.conversationId);
@@ -133,6 +134,8 @@ function createGroupMessageDeliveryService({ database, firebaseAdmin }) {
         lastMessageAt: timestamp,
         lastMessageType: payload.messageType,
         updatedAt: timestamp,
+        // Ook een groepsbericht vervangt altijd een oude oproepsamenvatting.
+        lastCallEvent: deleteField(),
         unreadCounts,
         deletedFor: [],
       });

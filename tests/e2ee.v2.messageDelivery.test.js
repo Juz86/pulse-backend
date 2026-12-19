@@ -239,6 +239,22 @@ describe('pulse_e2ee_v2 per-device storage', () => {
     ]));
   });
 
+  test('clears an earlier call summary when a text message becomes the latest item', async () => {
+    const { database, service } = fixture();
+    const conversation = database.store.get('conversations/conversation-1');
+    conversation.lastMessage = 'Oproep geweigerd';
+    conversation.lastMessageType = 'call';
+    conversation.lastCallEvent = { sessionId: 'earlier-call' };
+
+    await service.sendMessage('user-a', validMessage());
+
+    expect(database.store.get('conversations/conversation-1')).toMatchObject({
+      lastMessage: 'Versleuteld bericht',
+      lastMessageType: 'text',
+    });
+    expect(database.store.get('conversations/conversation-1')).not.toHaveProperty('lastCallEvent');
+  });
+
   test('requires the exact authoritative active-device recipient set', async () => {
     const { service } = fixture();
     await expectError(service.sendMessage('user-a', validMessage({

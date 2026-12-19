@@ -68,7 +68,13 @@ function createDatabase(initial) {
       writes.forEach(({ type, ref, value }) => {
         const key = pathKey(ref.path);
         if (type === 'set') store.set(key, clone(value));
-        else Object.assign(store.get(key), clone(value));
+        else {
+          const current = store.get(key);
+          Object.entries(value).forEach(([field, fieldValue]) => {
+            if (fieldValue?.__delete) delete current[field];
+            else current[field] = clone(fieldValue);
+          });
+        }
       });
       return result;
     },
@@ -136,7 +142,10 @@ async function fixture() {
     'users/user-b/devices/device-b1': activeDevice(1),
     'users/user-c/devices/device-c1': activeDevice(1),
   });
-  const firebaseAdmin = { firestore: { FieldValue: { serverTimestamp: () => 'server-ts' } } };
+  const firebaseAdmin = { firestore: { FieldValue: {
+    serverTimestamp: () => 'server-ts',
+    delete: () => ({ __delete: true }),
+  } } };
   const distributions = createGroupDistributionDeliveryService({ database, firebaseAdmin });
   await distributions.storeDistribution('user-a', distributionPayload());
   for (const [userId, deviceId] of [
@@ -163,6 +172,22 @@ test('stores one sender-key ciphertext with an authoritative device audience', a
     text: 'Versleuteld groepsbericht',
   });
   expect(stored.recipientAudiences).toHaveLength(3);
+});
+
+test('clears an earlier call summary when a group text becomes the latest item', async () => {
+  const { database, service } = await fixture();
+  const conversation = database.store.get('conversations/group-123');
+  conversation.lastMessage = 'Gemiste spraakoproep';
+  conversation.lastMessageType = 'call';
+  conversation.lastCallEvent = { sessionId: 'earlier-call' };
+
+  await service.sendMessage('user-a', messagePayload());
+
+  expect(database.store.get('conversations/group-123')).toMatchObject({
+    lastMessage: 'Versleuteld groepsbericht',
+    lastMessageType: 'text',
+  });
+  expect(database.store.get('conversations/group-123')).not.toHaveProperty('lastCallEvent');
 });
 
 test('new active member device invalidates a previously ready distribution', async () => {

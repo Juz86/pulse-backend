@@ -236,6 +236,9 @@ function createMessageDeliveryService({ database, firebaseAdmin }) {
         lastReactionEmoji: deleteField(),
         lastReactionReactorId: deleteField(),
         lastReactionAt: deleteField(),
+        // Een gewoon bericht vervangt een eerdere oproepsamenvatting volledig.
+        // Zonder deze delete bleef de chatlijst een oude gemiste oproep tonen.
+        lastCallEvent: deleteField(),
         unreadCounts,
         deletedFor: [],
       });

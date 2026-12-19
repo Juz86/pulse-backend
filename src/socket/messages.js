@@ -152,6 +152,7 @@ module.exports = function registerMessages(io, socket, uid) {
           lastReactionEmoji: admin.firestore.FieldValue.delete(),
           lastReactionReactorId: admin.firestore.FieldValue.delete(),
           lastReactionAt: admin.firestore.FieldValue.delete(),
+          lastCallEvent: admin.firestore.FieldValue.delete(),
           unreadCounts,
           deletedFor: [],  // Herstel gesprek voor iedereen die het had verwijderd
         }),
