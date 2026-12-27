@@ -36,7 +36,7 @@ function canReceiveAnnouncement(announcement, role) {
 }
 
 function validAnnouncement(value, uid) {
-  return value && ['tip', 'storing', 'veiligheid', 'update'].includes(value.type)
+  return value && ['tip', 'storing', 'veiligheid', 'update', 'feature', 'nieuws'].includes(value.type)
     && typeof value.title === 'string' && value.title.trim().length > 0 && value.title.trim().length <= 120
     && typeof value.body === 'string' && value.body.trim().length > 0 && value.body.trim().length <= 2000
     && normalizeAnnouncementImage(value, uid) !== null

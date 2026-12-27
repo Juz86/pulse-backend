@@ -1,4 +1,4 @@
-const ANNOUNCEMENT_TYPES = new Set(['tip', 'storing', 'veiligheid', 'update']);
+const ANNOUNCEMENT_TYPES = new Set(['tip', 'storing', 'veiligheid', 'update', 'feature', 'nieuws']);
 const { storage } = require('./firebase');
 const crypto = require('crypto');
 

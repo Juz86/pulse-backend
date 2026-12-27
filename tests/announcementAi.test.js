@@ -17,6 +17,15 @@ describe('announcement AI drafts', () => {
     expect(fetchImpl.mock.calls[0][1].body).toContain('maak een tip voor ouders');
   });
 
+  test.each(['feature', 'nieuws'])('accepts the new %s announcement type', async (type) => {
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ output_text: JSON.stringify({ title: 'Pulse', body: 'Een aankondiging.' }) }),
+    });
+    const draft = await generateAnnouncementDraft({ type, prompt: 'Maak een aankondiging', fetchImpl });
+    expect(draft.type).toBe(type);
+  });
+
   test('rejects requests without a configured API key', async () => {
     delete process.env.OPENAI_API_KEY;
     await expect(generateAnnouncementDraft({ type: 'tip', prompt: 'maak een korte tip', fetchImpl: jest.fn() }))
