@@ -502,29 +502,31 @@ module.exports = (io, onlineUsers) => {
         await Promise.all(staleSummaryUpdates);
       }
 
-      // Vul memberEmails aan voor gesprekken die het nog niet hebben
+      // Alleen leden van gesprekken van de ingelogde gebruiker worden aangevuld.
+      // Firebase accepteert maximaal 100 gebruikers per aanvraag.
       const uidsNeeded = new Set();
       convs.forEach(c => {
-        if (!c.isGroup && c.members) {
-          c.members.forEach(m => {
-            if (!c.memberEmails?.[m]) uidsNeeded.add(m);
-          });
-        }
+        (c.members || []).forEach(m => {
+          if (m && !c.memberEmails?.[m]) uidsNeeded.add(m);
+        });
       });
       const emailMap = {};
-      if (uidsNeeded.size > 0) {
+      const missingUids = [...uidsNeeded];
+      for (let offset = 0; offset < missingUids.length; offset += 100) {
         try {
-          const results = await admin.auth().getUsers([...uidsNeeded].map(u => ({ uid: u })));
-          results.users.forEach(u => { emailMap[u.uid] = u.email; });
-        } catch {}
+          const results = await admin.auth().getUsers(
+            missingUids.slice(offset, offset + 100).map(uid => ({ uid }))
+          );
+          results.users.forEach(u => { if (u.email) emailMap[u.uid] = u.email; });
+        } catch (error) {
+          console.warn('[Pulse] E-mailadressen van gespreksleden ophalen mislukt:', error.message);
+        }
       }
       convs.forEach(c => {
-        if (!c.isGroup && c.members) {
-          c.memberEmails = c.memberEmails || {};
-          c.members.forEach(m => {
-            if (!c.memberEmails[m] && emailMap[m]) c.memberEmails[m] = emailMap[m];
-          });
-        }
+        c.memberEmails = { ...(c.memberEmails || {}) };
+        (c.members || []).forEach(m => {
+          if (!c.memberEmails[m] && emailMap[m]) c.memberEmails[m] = emailMap[m];
+        });
       });
 
       res.json(convs);
