@@ -28,6 +28,7 @@ function mockApplyPatch(target, patch) {
 
 function mockMakeMessageDocRef(convId, msgId) {
   return {
+    id: msgId,
     async get() {
       const message = (mockState.messages[convId] || []).find((entry) => entry.id === msgId);
       return mockMakeSnapshot(msgId, message, this);
@@ -35,7 +36,10 @@ function mockMakeMessageDocRef(convId, msgId) {
     async set(data, options = {}) {
       const list = mockState.messages[convId] || [];
       const index = list.findIndex((entry) => entry.id === msgId);
-      if (index < 0) return;
+      if (index < 0) {
+        mockState.messages[convId] = [...list, { ...data, id: msgId }];
+        return;
+      }
       if (options.merge) mockApplyPatch(list[index], data);
       else list[index] = { ...data, id: msgId };
     },
@@ -52,7 +56,7 @@ function mockMakeMessagesCollection(convId) {
       return { id };
     },
     doc(msgId) {
-      return mockMakeMessageDocRef(convId, msgId);
+      return mockMakeMessageDocRef(convId, msgId || `msg-${(mockState.messages[convId] || []).length + 1}`);
     },
     async get() {
       const docs = (mockState.messages[convId] || []).map((entry) => mockMakeSnapshot(entry.id, entry));
@@ -124,7 +128,19 @@ jest.mock('../src/firebase', () => ({
     },
   },
   db: {
+    async runTransaction(callback) {
+      const writes = [];
+      const result = await callback({
+        get: (ref) => ref.get(),
+        set: (ref, data) => writes.push([ref, data]),
+      });
+      for (const [ref, data] of writes) await ref.set(data);
+      return result;
+    },
     collection(name) {
+      if (name === 'parent_settings' || name === 'child_settings') {
+        return { doc: (uid) => ({ get: async () => mockMakeSnapshot(uid, undefined) }) };
+      }
       if (name === 'users') {
         return {
           doc(uid) {

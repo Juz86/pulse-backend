@@ -3,6 +3,7 @@ const { E2EEV2Error } = require('../v2/deviceLifecycle');
 const { isActiveV2Device } = require('../v2/deviceAudience');
 const { GROUP_PROTOCOL, GROUP_PROTOCOL_VERSION } = require('./contracts');
 const { authorizeGroupMessage } = require('./policy');
+const { messageExpiry, getSenderRetentionInTransaction } = require('../../historyRetention');
 
 function deviceRef(database, userId, deviceId) {
   return database.collection('users').doc(userId).collection('devices').doc(deviceId);
@@ -74,6 +75,8 @@ function createGroupMessageDeliveryService({ database, firebaseAdmin }) {
         };
       }
       const conversation = conversationSnapshot.data() || {};
+      const senderUserSnapshot = await transaction.get(database.collection('users').doc(senderUserId));
+      const senderRules = await getSenderRetentionInTransaction(database, transaction, senderUserId, senderUserSnapshot.data()?.role);
       const members = Array.isArray(conversation.members) ? conversation.members : [];
       const deviceQueries = members.map(userId => (
         database.collection('users').doc(userId).collection('devices').where('status', '==', 'active')
@@ -127,6 +130,7 @@ function createGroupMessageDeliveryService({ database, firebaseAdmin }) {
         pendingRecipientAudiences: audiences,
         recipientDeviceCount: audiences.length,
         text: 'Versleuteld groepsbericht',
+        ...messageExpiry(senderRules),
         createdAt: timestamp,
       });
       transaction.update(conversationRef, {

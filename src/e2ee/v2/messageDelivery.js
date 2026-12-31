@@ -60,6 +60,8 @@ function assertExpectedEnvelopes(submitted, expected) {
   }
 }
 
+const { messageExpiry, getSenderRetentionInTransaction } = require('../../historyRetention');
+
 function createMessageDeliveryService({ database, firebaseAdmin }) {
   const serverTimestamp = () => firebaseAdmin.firestore.FieldValue.serverTimestamp();
   const deleteField = () => firebaseAdmin.firestore.FieldValue.delete();
@@ -104,6 +106,7 @@ function createMessageDeliveryService({ database, firebaseAdmin }) {
       }
 
       const conversation = conversationSnapshot.data() || {};
+      const senderRules = await getSenderRetentionInTransaction(database, transaction, senderUserId, senderSnapshot.data()?.role);
       assertConversationEncryptionState(conversation);
       const members = Array.isArray(conversation.members) ? conversation.members : [];
       const recipientUserId = members.find((memberId) => memberId !== senderUserId);
@@ -200,6 +203,7 @@ function createMessageDeliveryService({ database, firebaseAdmin }) {
         pendingRecipientAudiences: recipientAudiences,
         recipientDeviceCount: recipientAudiences.length,
         text: 'Versleuteld bericht',
+        ...messageExpiry(senderRules),
         createdAt: timestamp,
       });
 

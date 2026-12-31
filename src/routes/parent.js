@@ -114,22 +114,25 @@ function buildHistoryRulesResponse(historyRules) {
 
 async function setParentHistorySettings(parentUid, historyRules) {
   const normalizedRules = normalizeHistoryRules(historyRules);
-  await db.collection('parent_settings').doc(parentUid).set({
-    parentUid,
-    historyRules: normalizedRules,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
+  const ref = db.collection('parent_settings').doc(parentUid);
+  await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref);
+    const old = snapshot.exists ? (snapshot.data() || {}) : {};
+    const legacy = old.legacyChatRetentionDays ?? normalizeHistoryRules(old.historyRules).chatRetentionDays;
+    tx.set(ref, { parentUid, historyRules: normalizedRules, legacyChatRetentionDays: legacy, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  });
   return normalizedRules;
 }
 
 async function setChildHistorySettings(childUid, historyRules, parentUid) {
   const normalizedRules = normalizeHistoryRules(historyRules);
-  await db.collection('child_settings').doc(childUid).set({
-    childUid,
-    parentUid,
-    historyRules: normalizedRules,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
+  const ref = db.collection('child_settings').doc(childUid);
+  await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref);
+    const old = snapshot.exists ? (snapshot.data() || {}) : {};
+    const legacy = old.legacyChatRetentionDays ?? normalizeHistoryRules(old.historyRules).chatRetentionDays;
+    tx.set(ref, { childUid, parentUid, historyRules: normalizedRules, legacyChatRetentionDays: legacy, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  });
   return normalizedRules;
 }
 

@@ -174,6 +174,16 @@ test('stores one sender-key ciphertext with an authoritative device audience', a
   expect(stored.recipientAudiences).toHaveLength(3);
 });
 
+test('uses the child sender retention policy for the group message', async () => {
+  const { database, service } = await fixture();
+  database.store.set('users/user-a', { role: 'child' });
+  database.store.set('child_settings/user-a', { historyRules: { chatRetentionDays: 7 } });
+  await service.sendMessage('user-a', messagePayload());
+  const stored = database.store.get(`conversations/group-123/messages/${MESSAGE_ID}`);
+  expect(stored.chatRetentionDaysAtSend).toBe(7);
+  expect(typeof stored.retentionExpiresAt).toBe('string');
+});
+
 test('clears an earlier call summary when a group text becomes the latest item', async () => {
   const { database, service } = await fixture();
   const conversation = database.store.get('conversations/group-123');

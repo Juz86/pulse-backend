@@ -73,6 +73,40 @@ describe('cleanMessages — 30-dagenretentie', () => {
     mockBatch.commit.mockClear();
   });
 
+  it('honours the frozen legacy policy and each new message deadline after a policy change', async () => {
+    const now = Date.now();
+    const legacy = makeDoc('legacy', { senderId: 'parent-1', createdAt: new Date(now - 2 * 86400000).toISOString() });
+    const expired = makeDoc('new-expired', { senderId: 'parent-1', retentionExpiresAt: new Date(now - 1000).toISOString() });
+    const protectedMessage = makeDoc('new-protected', { senderId: 'parent-1', retentionExpiresAt: new Date(now + 86400000).toISOString() });
+    const conversation = makeDoc('conversation', { members: ['parent-1'] });
+    conversation.ref.collection = jest.fn(() => ({ get: jest.fn().mockResolvedValue({ docs: [legacy, expired, protectedMessage], empty: false }) }));
+    mockDb.collection.mockImplementation((name) => {
+      if (name === 'conversations') return { get: jest.fn().mockResolvedValue({ docs: [conversation], empty: false }) };
+      if (name === 'users') return { doc: () => ({ get: async () => ({ exists: true, data: () => ({ role: 'parent' }) }) }) };
+      if (name === 'parent_settings') return { doc: () => ({ get: async () => ({ exists: true, data: () => ({ historyRules: { chatRetentionDays: 1 }, legacyChatRetentionDays: 30 }) }) }) };
+      return makeCollection(name);
+    });
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    await require('../src/cleanup').runCleanup();
+    log.mockRestore();
+    expect(mockBatch.delete).toHaveBeenCalledWith(expired.ref);
+    expect(mockBatch.delete).not.toHaveBeenCalledWith(legacy.ref);
+    expect(mockBatch.delete).not.toHaveBeenCalledWith(protectedMessage.ref);
+  });
+
+  it('does not delete a message when its explicit expiry cannot be interpreted', async () => {
+    const message = makeDoc('invalid-expiry', { retentionExpiresAt: 'invalid' });
+    const conversation = makeDoc('conversation');
+    conversation.ref.collection = jest.fn(() => ({ get: jest.fn().mockResolvedValue({ docs: [message], empty: false }) }));
+    mockDb.collection.mockImplementation((name) => name === 'conversations'
+      ? { get: jest.fn().mockResolvedValue({ docs: [conversation], empty: false }) }
+      : makeCollection(name));
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    await require('../src/cleanup').runCleanup();
+    log.mockRestore();
+    expect(mockBatch.delete).not.toHaveBeenCalledWith(message.ref);
+  });
+
   it('verwijdert eerst enveloppen van verlopen berichten en laat recente berichten ongemoeid', async () => {
     const old = makeDoc('old', { createdAt: daysAgo(35).toISOString() });
     const recent = makeDoc('recent', { createdAt: daysAgo(1).toISOString() });

@@ -4,6 +4,7 @@ const { verifyAuth } = require('../middleware');
 const { onlineUsers, inactiveUsers } = require('../state');
 const { sendMessagePush } = require('../push');
 const { isE2EEV2Enabled, registerE2EEV2Routes } = require('../e2ee/v2/routes');
+const { storeMessageWithRetention } = require('../historyRetention');
 
 function isServiceReady() {
   return String(process.env.FIREBASE_ENABLED || '').toLowerCase() === 'true';
@@ -365,7 +366,7 @@ module.exports = (io) => {
         createdAt,
       };
 
-      const msgRef = await convRef.collection('messages').add(messageRecord);
+      const msgRef = await storeMessageWithRetention(db, convRef, req.uid, messageRecord);
 
       await convRef.update({
         lastMessage: buildEncryptedPreview({ messageType, sharedContact }),

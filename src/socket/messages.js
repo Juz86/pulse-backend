@@ -3,6 +3,7 @@ const { queueMessage } = require('../redis');
 const { sendPush, sendMessagePush } = require('../push');
 const { schemas, validate } = require('../validate');
 const { resolveConversationHistoryRules } = require('../cleanup');
+const { storeMessageWithRetention } = require('../historyRetention');
 const { isFeatureEnabled } = require('../featureFlags');
 
 const MESSAGE_EDIT_WINDOW_MS = 15 * 60 * 1000;
@@ -139,7 +140,7 @@ module.exports = function registerMessages(io, socket, uid) {
         unreadCounts[memberUid] = Math.max(0, Number(unreadCounts[memberUid] || 0)) + 1;
       });
       const [msgRef] = await Promise.all([
-        db.collection('conversations').doc(convId).collection('messages').add({
+        storeMessageWithRetention(db, db.collection('conversations').doc(convId), uid, {
           ...verifiedMessage,
           status: 'verstuurd',
           createdAt: admin.firestore.FieldValue.serverTimestamp(),

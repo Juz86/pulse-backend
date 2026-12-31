@@ -56,6 +56,19 @@ async function getUserHistoryRules(uid) {
   return getHistorySettings('parent_settings', uid);
 }
 
+async function getUserLegacyHistoryRules(uid) {
+  if (!uid) return normalizeHistoryRules();
+  const userDoc = await db.collection('users').doc(uid).get();
+  const collection = userDoc.exists && userDoc.data()?.role === 'child' ? 'child_settings' : 'parent_settings';
+  const settings = await db.collection(collection).doc(uid).get();
+  const data = settings.exists ? (settings.data() || {}) : {};
+  const current = normalizeHistoryRules(data.historyRules);
+  if (data.legacyChatRetentionDays !== undefined && data.legacyChatRetentionDays !== null) {
+    current.chatRetentionDays = normalizeRetentionDays(data.legacyChatRetentionDays);
+  }
+  return current;
+}
+
 async function resolveConversationHistoryRules(members = []) {
   const uniqueMembers = [...new Set((Array.isArray(members) ? members : []).filter(Boolean))];
   if (uniqueMembers.length === 0) return normalizeHistoryRules();
@@ -63,6 +76,15 @@ async function resolveConversationHistoryRules(members = []) {
   return rulesList.reduce((acc, rules) => ({
     chatRetentionDays: Math.min(acc.chatRetentionDays, normalizeRetentionDays(rules.chatRetentionDays)),
     callRetentionDays: Math.min(acc.callRetentionDays, normalizeRetentionDays(rules.callRetentionDays)),
+  }), normalizeHistoryRules());
+}
+
+async function resolveLegacyConversationHistoryRules(members = []) {
+  const uniqueMembers = [...new Set((Array.isArray(members) ? members : []).filter(Boolean))];
+  const rulesList = await Promise.all(uniqueMembers.map(uid => getUserLegacyHistoryRules(uid)));
+  return rulesList.reduce((acc, rules) => ({
+    chatRetentionDays: Math.min(acc.chatRetentionDays, rules.chatRetentionDays),
+    callRetentionDays: Math.min(acc.callRetentionDays, rules.callRetentionDays),
   }), normalizeHistoryRules());
 }
 
@@ -147,11 +169,11 @@ async function cleanConversation(convDoc) {
   let fallbackHistoryRules = null;
   const getSenderHistoryRules = async (senderUid) => {
     if (!senderUid) {
-      fallbackHistoryRules ||= await resolveConversationHistoryRules(convData.members || []);
+      fallbackHistoryRules ||= await resolveLegacyConversationHistoryRules(convData.members || []);
       return fallbackHistoryRules;
     }
     if (!rulesBySenderUid.has(senderUid)) {
-      rulesBySenderUid.set(senderUid, getUserHistoryRules(senderUid));
+      rulesBySenderUid.set(senderUid, getUserLegacyHistoryRules(senderUid));
     }
     return rulesBySenderUid.get(senderUid);
   };
@@ -159,9 +181,16 @@ async function cleanConversation(convDoc) {
 
   for (const doc of messagesSnap.docs) {
     const data = doc.data() || {};
+    const isCallEvent = data.type === 'call' || data.messageType === 'call';
+    if (!isCallEvent && data.retentionExpiresAt !== undefined) {
+      const deadline = typeof data.retentionExpiresAt?.toMillis === 'function'
+        ? data.retentionExpiresAt.toMillis() : Date.parse(data.retentionExpiresAt);
+      // Invalid explicit deadlines must not cause deletion.
+      if (Number.isFinite(deadline) && deadline <= nowMs) docsToDelete.push(doc);
+      continue;
+    }
     const senderUid = data.senderId || data.senderUserId || data.callerUid || null;
     const historyRules = await getSenderHistoryRules(senderUid);
-    const isCallEvent = data.type === 'call' || data.messageType === 'call';
     const days = normalizeRetentionDays(
       isCallEvent ? historyRules.callRetentionDays : historyRules.chatRetentionDays,
     );

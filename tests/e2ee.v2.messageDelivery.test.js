@@ -214,6 +214,19 @@ describe('pulse_e2ee_v2 message contract', () => {
 });
 
 describe('pulse_e2ee_v2 per-device storage', () => {
+  test('freezes the sender retention policy at send time', async () => {
+    const { database, service } = fixture();
+    database.store.set('parent_settings/user-a', { historyRules: { chatRetentionDays: 30 } });
+    await service.sendMessage('user-a', validMessage());
+    const first = database.store.get(`conversations/conversation-1/messages/${UUID}`);
+    database.store.set('parent_settings/user-a', { historyRules: { chatRetentionDays: 1 } });
+    const secondId = '123e4567-e89b-42d3-a456-426614174001';
+    await service.sendMessage('user-a', validMessage({ clientMessageId: secondId }));
+    const second = database.store.get(`conversations/conversation-1/messages/${secondId}`);
+    expect(first.chatRetentionDaysAtSend).toBe(30);
+    expect(second.chatRetentionDaysAtSend).toBe(1);
+    expect(Date.parse(first.retentionExpiresAt) - Date.parse(second.retentionExpiresAt)).toBeGreaterThan(28 * 86400000);
+  });
   test('stores metadata separately and one ciphertext envelope per target device', async () => {
     const { database, service } = fixture();
     const result = await service.sendMessage('user-a', validMessage());
