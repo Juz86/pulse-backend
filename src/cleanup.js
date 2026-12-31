@@ -78,6 +78,22 @@ async function deleteDocs(docs) {
   return deleted;
 }
 
+// Subcollecties blijven in Firestore bestaan wanneer alleen het bericht wordt
+// verwijderd. Verwijder enveloppen eerst in kleine batches; bij een fout blijft
+// het bericht bestaan zodat de volgende opruimronde opnieuw kan proberen.
+async function deleteExpiredMessages(docs) {
+  for (const doc of docs) {
+    const envelopes = doc.ref.collection('deviceEnvelopes');
+    for (;;) {
+      const snapshot = await envelopes.limit(400).get();
+      if (snapshot.empty) break;
+      await deleteDocs(snapshot.docs);
+    }
+    await deleteDocs([doc]);
+  }
+  return docs.length;
+}
+
 async function syncConversationSummary(convDoc, convData = {}) {
   const messagesRef = convDoc.ref.collection('messages');
   if (typeof messagesRef.orderBy !== 'function') return;
@@ -160,7 +176,7 @@ async function cleanConversation(convDoc) {
   }
 
   if (docsToDelete.length === 0) return 0;
-  const deleted = await deleteDocs(docsToDelete);
+  const deleted = await deleteExpiredMessages(docsToDelete);
   await syncConversationSummary(convDoc, convData);
   return deleted;
 }

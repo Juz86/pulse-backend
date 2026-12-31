@@ -57,7 +57,10 @@ function daysAgo(n) {
 }
 
 function makeDoc(id, data = {}) {
-  return { id, ref: { id }, data: () => data };
+  return { id, ref: { id, collection: jest.fn(() => ({
+    limit: jest.fn().mockReturnThis(),
+    get: jest.fn().mockResolvedValue({ docs: [], empty: true }),
+  })) }, data: () => data };
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -68,6 +71,70 @@ describe('cleanMessages — 30-dagenretentie', () => {
     jest.clearAllMocks();
     mockBatch.delete.mockClear();
     mockBatch.commit.mockClear();
+  });
+
+  it('verwijdert eerst enveloppen van verlopen berichten en laat recente berichten ongemoeid', async () => {
+    const old = makeDoc('old', { createdAt: daysAgo(35).toISOString() });
+    const recent = makeDoc('recent', { createdAt: daysAgo(1).toISOString() });
+    const envelope = { id: 'envelope' };
+    const get = jest.fn().mockResolvedValueOnce({ docs: [{ ref: envelope }], empty: false })
+      .mockResolvedValueOnce({ docs: [], empty: true });
+    old.ref.collection = jest.fn(() => ({ limit: jest.fn().mockReturnThis(), get }));
+    const conversation = makeDoc('conversation');
+    conversation.ref.collection = jest.fn(() => ({ get: jest.fn().mockResolvedValue({ docs: [old, recent], empty: false }) }));
+    mockDb.collection.mockImplementation((name) => name === 'conversations'
+      ? { get: jest.fn().mockResolvedValue({ docs: [conversation], empty: false }) }
+      : makeCollection(name));
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    await require('../src/cleanup').runCleanup();
+    log.mockRestore();
+    expect(old.ref.collection).toHaveBeenCalledWith('deviceEnvelopes');
+    expect(recent.ref.collection).not.toHaveBeenCalled();
+    expect(mockBatch.delete).toHaveBeenCalledWith(envelope);
+    expect(mockBatch.delete).toHaveBeenCalledWith(old.ref);
+    expect(mockBatch.delete.mock.invocationCallOrder.find((_, i) => mockBatch.delete.mock.calls[i][0] === envelope))
+      .toBeLessThan(mockBatch.delete.mock.invocationCallOrder.find((_, i) => mockBatch.delete.mock.calls[i][0] === old.ref));
+  });
+
+  it('laat een verlopen bericht staan als het opruimen van enveloppen mislukt', async () => {
+    const old = makeDoc('old-failure', { createdAt: daysAgo(35).toISOString() });
+    old.ref.collection = jest.fn(() => ({
+      limit: jest.fn().mockReturnThis(),
+      get: jest.fn().mockRejectedValue(new Error('enveloppen niet bereikbaar')),
+    }));
+    const conversation = makeDoc('conversation');
+    conversation.ref.collection = jest.fn(() => ({ get: jest.fn().mockResolvedValue({ docs: [old], empty: false }) }));
+    mockDb.collection.mockImplementation((name) => name === 'conversations'
+      ? { get: jest.fn().mockResolvedValue({ docs: [conversation], empty: false }) }
+      : makeCollection(name));
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    await require('../src/cleanup').runCleanup();
+    log.mockRestore();
+    error.mockRestore();
+    expect(mockBatch.delete).not.toHaveBeenCalledWith(old.ref);
+  });
+
+  it('verwerkt meer dan één batch enveloppen vóór het bericht wordt verwijderd', async () => {
+    const old = makeDoc('old-many', { createdAt: daysAgo(35).toISOString() });
+    const first = Array.from({ length: 400 }, (_, i) => ({ ref: { id: `env-${i}` } }));
+    const last = { ref: { id: 'env-last' } };
+    const get = jest.fn().mockResolvedValueOnce({ docs: first, empty: false })
+      .mockResolvedValueOnce({ docs: [last], empty: false })
+      .mockResolvedValueOnce({ docs: [], empty: true });
+    old.ref.collection = jest.fn(() => ({ limit: jest.fn().mockReturnThis(), get }));
+    const conversation = makeDoc('conversation');
+    conversation.ref.collection = jest.fn(() => ({ get: jest.fn().mockResolvedValue({ docs: [old], empty: false }) }));
+    mockDb.collection.mockImplementation((name) => name === 'conversations'
+      ? { get: jest.fn().mockResolvedValue({ docs: [conversation], empty: false }) }
+      : makeCollection(name));
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    await require('../src/cleanup').runCleanup();
+    log.mockRestore();
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(mockBatch.delete).toHaveBeenCalledTimes(402);
+    expect(mockBatch.delete).toHaveBeenLastCalledWith(old.ref);
+    expect(mockBatch.commit).toHaveBeenCalledTimes(3);
   });
 
   it('verwijdert berichten ouder dan 30 dagen', async () => {
