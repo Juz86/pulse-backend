@@ -568,6 +568,28 @@ module.exports = (io, onlineUsers) => {
     }
   });
 
+  // Controleer alleen het bestaan van bekende berichten, niet hun inhoud.
+  // Een volledige feed is hiervoor niet geschikt: die kan gepagineerd zijn of
+  // alleen nog niet afgeleverde berichten bevatten.
+  router.post('/api/messages/:convId/existence', verifyAuth, async (req, res) => {
+    try {
+      const ids = req.body?.messageIds;
+      if (!Array.isArray(ids) || ids.length > 100 || ids.some(id => typeof id !== 'string' || !id || id.length > 500 || id.includes('/'))) {
+        return res.status(400).json({ error: 'Ongeldige berichtlijst.' });
+      }
+      const convRef = db.collection('conversations').doc(req.params.convId);
+      const conversation = await convRef.get();
+      if (!conversation.exists) return res.status(404).json({ error: 'Gesprek niet gevonden.' });
+      if (!(conversation.data()?.members || []).includes(req.uid)) return res.status(403).json({ error: 'Geen toegang tot dit gesprek.' });
+      const uniqueIds = [...new Set(ids)];
+      const snapshots = await Promise.all(uniqueIds.map(id => convRef.collection('messages').doc(id).get()));
+      return res.json({ missingMessageIds: uniqueIds.filter((_, index) => !snapshots[index].exists) });
+    } catch (error) {
+      console.error('[Pulse] Berichtcontrole mislukt:', error.message);
+      return res.status(500).json({ error: 'Berichtcontrole mislukt.' });
+    }
+  });
+
   // ─── REST: Emoji-reactie op bericht ───────────────────────────────────────
   router.post('/api/messages/:convId/:msgId/react', verifyAuth, async (req, res) => {
     try {

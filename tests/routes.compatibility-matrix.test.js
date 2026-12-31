@@ -201,6 +201,9 @@ function mockMakeCollection(name, ownerId = null) {
               },
             }));
             return {
+              doc(messageId) {
+                return { get: async () => mockMakeDocSnapshot(messageId, (mockState.messages[convId] || []).find(message => message.id === messageId)) };
+              },
               where(field, op, value) {
                 if (field !== 'type' || op !== '==') throw new Error(`Unsupported message query ${field} ${op}`);
                 return {
@@ -364,6 +367,21 @@ describe('compatibility routes', () => {
       nodeEnv: expect.any(String),
       firebaseCredentialMode: expect.any(String),
     }));
+  });
+
+  test('message existence checks require membership and identify only missing ids', async () => {
+    mockState.messages['conv-1'] = [{ id: 'existing', text: 'not returned' }];
+    const app = buildApp();
+    const result = await request(app).post('/api/messages/conv-1/existence')
+      .set('x-test-uid', 'user-1').send({ messageIds: ['existing', 'missing'] });
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ missingMessageIds: ['missing'] });
+    const forbidden = await request(app).post('/api/messages/conv-1/existence')
+      .set('x-test-uid', 'parent-2').send({ messageIds: ['existing'] });
+    expect(forbidden.status).toBe(403);
+    const invalid = await request(app).post('/api/messages/conv-1/existence')
+      .set('x-test-uid', 'user-1').send({ messageIds: ['../invalid'] });
+    expect(invalid.status).toBe(400);
   });
 
   test('GET /api/app-update exposes the configured Play update policy', async () => {

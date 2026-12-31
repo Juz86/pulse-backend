@@ -19,7 +19,7 @@ const { onlineUsers, inactiveUsers, activeSessions } = require('./src/state');
 const { globalLimiter, securityHeaders, makeRateLimiter, makeSecondLimiter } = require('./src/middleware');
 
 // ─── Cleanup module ───────────────────────────────────────────────────────────
-const { runCleanup, scheduleDaily } = require('./src/cleanup');
+const { runCleanup, scheduleDaily, setRetentionNotifier } = require('./src/cleanup');
 const { startAnnouncementScheduler } = require('./src/announcementScheduler');
 
 // ─── Route modules ────────────────────────────────────────────────────────────
@@ -461,6 +461,7 @@ io.on('connection', (socket) => {
 // ─── Retentiecleanup — 30 dagen voor alle communicatiegegevens ───────────────
 // Direct éénmalig uitvoeren bij opstarten (voor backfill van bestaande data),
 // daarna dagelijks om 03:00 via de scheduler in cleanup.js
+setRetentionNotifier(({ convId, msgId }) => io.to(convId).emit('message:deleted', { convId, msgId }));
 runCleanup();
 scheduleDaily();
 startAnnouncementScheduler();

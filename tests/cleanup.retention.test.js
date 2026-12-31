@@ -208,6 +208,23 @@ describe('cleanMessages — 30-dagenretentie', () => {
     expect(mockBatch.commit).toHaveBeenCalled();
   });
 
+  it('notifies listeners only after the expired message has been removed', async () => {
+    const old = makeDoc('old-notified', { createdAt: daysAgo(35).toISOString() });
+    const conversation = makeDoc('conversation-notified');
+    conversation.ref.collection = jest.fn(() => ({ get: jest.fn().mockResolvedValue({ docs: [old], empty: false }) }));
+    mockDb.collection.mockImplementation((name) => name === 'conversations'
+      ? { get: jest.fn().mockResolvedValue({ docs: [conversation], empty: false }) } : makeCollection(name));
+    const cleanup = require('../src/cleanup');
+    const notifier = jest.fn();
+    cleanup.setRetentionNotifier(notifier);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    await cleanup.runCleanup();
+    log.mockRestore();
+    cleanup.setRetentionNotifier(null);
+    expect(notifier).toHaveBeenCalledWith({ convId: 'conversation-notified', msgId: 'old-notified' });
+    expect(mockBatch.commit.mock.invocationCallOrder[0]).toBeLessThan(notifier.mock.invocationCallOrder[0]);
+  });
+
   it('raakt berichten jonger dan 30 dagen niet aan', async () => {
     const recentMsg = makeDoc('msg-recent', { createdAt: { _seconds: Math.floor(daysAgo(10).getTime() / 1000) } });
     const convDoc   = makeDoc('conv-2');

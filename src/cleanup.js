@@ -9,6 +9,10 @@ const FIREBASE_ENABLED = String(process.env.FIREBASE_ENABLED || '').toLowerCase(
 const COMM_RETENTION_DAYS = 30; // default voor communicatiegegevens
 const LOG_RETENTION_DAYS  = 7;  // technische metadata (sessies), OTP-codes
 const HISTORY_RETENTION_OPTIONS_DAYS = [0, 1, 7, 30];
+let retentionNotifier = null;
+function setRetentionNotifier(notifier) {
+  retentionNotifier = typeof notifier === 'function' ? notifier : null;
+}
 
 function firestoreCleanupEnabled() {
   return FIREBASE_ENABLED &&
@@ -103,7 +107,7 @@ async function deleteDocs(docs) {
 // Subcollecties blijven in Firestore bestaan wanneer alleen het bericht wordt
 // verwijderd. Verwijder enveloppen eerst in kleine batches; bij een fout blijft
 // het bericht bestaan zodat de volgende opruimronde opnieuw kan proberen.
-async function deleteExpiredMessages(docs) {
+async function deleteExpiredMessages(docs, conversationId) {
   for (const doc of docs) {
     const envelopes = doc.ref.collection('deviceEnvelopes');
     for (;;) {
@@ -112,6 +116,8 @@ async function deleteExpiredMessages(docs) {
       await deleteDocs(snapshot.docs);
     }
     await deleteDocs([doc]);
+    try { retentionNotifier?.({ convId: conversationId, msgId: doc.id }); }
+    catch (error) { console.warn('[Cleanup] Verwijdermelding mislukt:', error.message); }
   }
   return docs.length;
 }
@@ -205,7 +211,7 @@ async function cleanConversation(convDoc) {
   }
 
   if (docsToDelete.length === 0) return 0;
-  const deleted = await deleteExpiredMessages(docsToDelete);
+  const deleted = await deleteExpiredMessages(docsToDelete, convDoc.id);
   await syncConversationSummary(convDoc, convData);
   return deleted;
 }
@@ -416,6 +422,7 @@ function scheduleDaily() {
 }
 
 module.exports = {
+  setRetentionNotifier,
   runCleanup,
   scheduleDaily,
   cleanupCommunicationsForUser,
